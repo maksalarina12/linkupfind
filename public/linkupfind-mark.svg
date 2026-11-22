@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">LINKUPFIND</title>
+  <desc id="desc">A routed signal converging on a verified destination</desc>
+  <rect width="64" height="64" rx="3" fill="#06080B"/>
+  <g fill="none" stroke="#C8F14A" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M12 16h12v12h12v12h16"/>
+    <path d="M12 48h12V36"/>
+    <path d="M45 31h10v5M55 45v5H45"/>
+  </g>
+  <rect x="9" y="13" width="6" height="6" fill="#C8F14A"/>
+  <rect x="9" y="45" width="6" height="6" fill="#C8F14A"/>
+  <rect x="49" y="37" width="6" height="8" fill="#E8E6E0"/>
+</svg>

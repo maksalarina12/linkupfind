@@ -106,6 +106,8 @@ body.scanning::after {
   align-items: baseline;
   gap: 8px;
 }
+.brand-mark { display: block; flex: 0 0 28px; width: 28px; height: 28px; }
+.brand-name { display: inline-flex; gap: 0; }
 .wordmark-main { color: var(--color-text); }
 .wordmark-sub { color: var(--color-primary); }
 .ver {
@@ -496,6 +498,7 @@ a:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; 
 .k-iframe { color: #7DB4E8; border-color: rgba(125, 180, 232, 0.4); }
 .k-input { color: var(--color-text); border-color: var(--color-border-strong); }
 .k-error { color: var(--color-error); border-color: rgba(255, 107, 87, 0.4); }
+.k-blocked { color: var(--color-warning); border-color: rgba(245, 192, 74, 0.4); }
 .status-code { color: var(--color-text); }
 
 /* primary: final destination */
@@ -657,6 +660,27 @@ a:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; 
 }
 .errors li { list-style: none; padding: 4px 0; }
 
+.blocker-head { margin-top: 26px; }
+.blocker-head span:first-child::before { color: var(--color-warning); }
+.blockers { display: grid; gap: 8px; }
+.blockers li {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 14px;
+  list-style: none;
+  border: 1px solid rgba(245, 192, 74, 0.35);
+  border-left: 3px solid var(--color-warning);
+  border-radius: var(--r-sharp);
+  background: rgba(245, 192, 74, 0.05);
+  padding: 11px 14px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.blocker-code { color: var(--color-warning); text-transform: uppercase; letter-spacing: 0.08em; }
+.blockers strong { display: block; color: var(--color-text); font-weight: 500; }
+.blockers a { display: block; margin-top: 3px; color: var(--color-text-muted); word-break: break-all; }
+.blockers a:hover { color: var(--color-warning); }
+
 /* ---------- footer ---------- */
 .foot {
   margin-top: 72px;
@@ -690,6 +714,7 @@ a:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; 
 @media (max-width: 640px) {
   .intro { padding-top: 32px; }
   .clock { display: none; }
+  .ver { display: none; }
   .inputrow { flex-wrap: wrap; }
   .inputrow::after { inset: -4px; }
   .input-prefix { display: none; }
@@ -711,6 +736,7 @@ a:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; 
   .media-row { flex-wrap: wrap; }
   .copy { flex: 1 1 auto; text-align: center; }
   .media-url { font-size: 12px; }
+  .blockers li { grid-template-columns: 1fr; gap: 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

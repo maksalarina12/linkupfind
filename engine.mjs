@@ -12,7 +12,7 @@ const IFRAME_RE = /<iframe[^>]+src=["']([^"']+)["']/gi;
 const EMBED_RE = /(?:href|src|data-url|data-src|data-href|data-page|action|formaction|poster|cite)=["']([^"']+)["']/gi;
 const META_REFRESH_RE = /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["']?(\d+)\s*;\s*url=([^"'>]+)/gi;
 const JS_LOCATION_RE =
-  /(?:window\.|document\.)?location(?:\.href|\.replace\()?\s*[=(]\s*["']([^"';]+)["']|window\.open\(\s*["']([^"']+)["']/gi;
+  /(?:window\.|document\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|(?:window\.|document\.)?location\.(?:replace|assign)\(\s*["']([^"']+)["']|window\.open\(\s*["']([^"']+)["']/gi;
 
 const MAX_FETCH_BUDGET = 14;
 const MAX_MINUTES = 90000;
@@ -81,14 +81,29 @@ function decodeParamCandidates(url, html) {
       out.push({ u, kind });
     }
   };
+  const unwrap = (seed, kind) => {
+    const pending = [seed];
+    const tried = new Set();
+    for (let depth = 0; pending.length && depth < 4; depth++) {
+      const value = pending.shift();
+      if (!value || tried.has(value)) continue;
+      tried.add(value);
+      add(value, kind);
+      const dc = dcdDecode(value);
+      if (dc) add(dc, `${kind}-safelink`);
+      const b64 = b64tryDecode(value);
+      if (b64 && !tried.has(b64)) {
+        add(b64, `${kind}-b64`);
+        pending.push(b64);
+      }
+      const decoded = decodeMaybe(value);
+      if (decoded && decoded !== value && !tried.has(decoded)) pending.push(decoded);
+    }
+  };
   // 1) param query di-encode (base64 / base64+safelink)
   try {
     for (const v of new URL(url).searchParams.values()) {
-      const d = b64tryDecode(v);
-      if (!d) continue;
-      add(d, 'param-b64');
-      const dc = dcdDecode(d);
-      if (dc) add(dc, 'param-safelink');
+      unwrap(v, 'param');
     }
   } catch { /* ignore */ }
   // 2) atob("...") literal di dalam script halaman
@@ -96,15 +111,21 @@ function decodeParamCandidates(url, html) {
     let m;
     const atobRe = /atob\(\s*["']([A-Za-z0-9+/=\\x]{12,}?)["']/g;
     while ((m = atobRe.exec(html))) {
-      const d = b64tryDecode(m[1]);
-      if (!d) continue;
-      add(d, 'atob');
-      const dc = dcdDecode(d);
-      if (dc) add(dc, 'atob-safelink');
+      unwrap(m[1], 'atob');
       if (out.length >= 8) break;
     }
+
+    // Beberapa template Blogger (mis. Neosatsu) menyimpan semua tautan
+    // download di JSON JavaScript: {"name":"Gofile","id":"<dcd>"}.
+    // Nilai id ini bukan base64 biasa; browser memasukkannya ke Linkuzu
+    // dengan btoa(id), lalu Linkuzu menjalankan dcd(id).
+    const opaqueIdRe = /\\?["']id\\?["']\s*:\s*\\?["']([A-Za-z0-9+/=]{12,4096})\\?["']/g;
+    while ((m = opaqueIdRe.exec(html))) {
+      unwrap(m[1], 'script');
+      if (out.length >= 40) break;
+    }
   }
-  return out.slice(0, 6);
+  return out.slice(0, 40);
 }
 
 function rawUrl(raw) {
@@ -136,7 +157,7 @@ function isSameHost(a, b) {
 function isAdNoise(u) {
   try {
     const h = new URL(u).hostname;
-    if (/doubleclick|adservice|googleads|googlesyndication|facebook\.com|analytics|scorecardresearch|criteo|taboola|outbrain/i.test(h)) return true;
+    if (/doubleclick|adservice|googleads|googlesyndication|facebook\.com|analytics|scorecardresearch|criteo|taboola|outbrain|effectivecpmnetwork|profitableratecpmnetwork|kindnessmarshalping|omg10\.com|araplhn\.org|abscloud\.org|bauval\.org/i.test(h)) return true;
     return /\/(favicon|logo|sprite|assets|static|images|img)(\/|\.)/i.test(new URL(u).pathname) && !MEDIA_RE.test(new URL(u).pathname.split('/').pop() || '');
   } catch {
     return true;
@@ -186,6 +207,25 @@ function decodeMaybe(v) {
   return out;
 }
 
+function decodeEntities(v) {
+  return v
+    .replace(/&amp;/gi, '&').replace(/&#38;/g, '&')
+    .replace(/&quot;/gi, '"').replace(/&#34;/g, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+}
+
+function unescapeScriptValue(v) {
+  return decodeEntities(v)
+    .replace(/\\u002[fF]/g, '/')
+    .replace(/\\u003[aA]/g, ':')
+    .replace(/\\u0026/g, '&')
+    .replace(/\\\//g, '/')
+    .replace(/\\x2[fF]/g, '/')
+    .replace(/\\x3[aA]/g, ':')
+    .replace(/\\(["'])/g, '$1');
+}
+
 function extractLinks(html, baseUrl) {
   const found = { media: [], candidates: [], iframes: [], metaRefresh: [], jsRedirects: [] };
   const push = (arr, raw, kind) => {
@@ -225,14 +265,24 @@ function extractLinks(html, baseUrl) {
   }
   JS_LOCATION_RE.lastIndex = 0;
   while ((m = JS_LOCATION_RE.exec(html))) {
-    const abs = normUrl(m[1] || m[2], baseUrl);
+    const abs = normUrl(unescapeScriptValue(m[1] || m[2] || m[3]), baseUrl);
     if (abs) found.jsRedirects.push(abs);
+  }
+
+  // URL yang disimpan dalam object/JSON JavaScript dan baru dirender setelah
+  // klik/scroll. Batasi pada nama properti bernuansa navigasi agar stylesheet,
+  // analytics, dan URL iklan acak tidak memenuhi fetch budget.
+  const SCRIPT_URL_RE = /\\?["'](?:url|href|link|target|destination|redirect|download|file|source|src)\\?["']\s*:\s*\\?["']((?:https?:)?(?:\\?\/){2}[^"'<>]+?)\\?["']/gi;
+  while ((m = SCRIPT_URL_RE.exec(html))) {
+    const raw = unescapeScriptValue(m[1]);
+    push(found.candidates, raw.startsWith('//') ? `https:${raw}` : raw, 'script-data');
   }
 
   const seen = new Set();
   const uniq = (list) => list.filter((x) => (seen.has(x.u) ? false : (seen.add(x.u), true)));
   found.media = uniq(found.media.concat(found.iframes.map((u) => ({ u, kind: 'iframe' }))));
   found.candidates = uniq([
+    ...found.candidates,
     ...found.metaRefresh.map((x) => ({ u: x.u, kind: 'meta-refresh' })),
     ...found.jsRedirects.map((u) => ({ u, kind: 'js-redirect' })),
   ]);
@@ -266,9 +316,43 @@ function fmtSize(bytes) {
   return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+function isDownloadResponse(res, url = '') {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const cd = (res.headers.get('content-disposition') || '').toLowerCase();
+  return MEDIA_RE.test(url)
+    || /^(video|audio)\//.test(ct)
+    || /application\/(?:octet-stream|zip|x-rar|x-7z-compressed|pdf|epub|vnd\.android)/.test(ct)
+    || /\battachment\b/.test(cd);
+}
+
+function detectAccessBlock(res, body = '') {
+  const sample = body.slice(0, 750_000);
+  const server = res.headers.get('server') || '';
+  if (/cf-chl-|challenge-platform|cf-turnstile|just a moment\.\.\.|attention required.*cloudflare/is.test(sample)) {
+    return { code: 'browser-challenge', message: 'Cloudflare/browser verification required' };
+  }
+  if (/g-recaptcha|grecaptcha\.|h-captcha|hcaptcha\.|recaptcha\/api|data-sitekey=["'][^"']+["']/is.test(sample)) {
+    return { code: 'captcha', message: 'CAPTCHA requires manual verification' };
+  }
+  if (/not available in your (?:country|region)|content is not available in your location|geo(?:graphically)?[- ]blocked/is.test(sample)) {
+    return { code: 'geo-block', message: 'Destination is restricted by country or region' };
+  }
+  if (/disable (?:your )?(?:vpn|proxy)|vpn\/proxy detected|anonymous proxy detected/is.test(sample)) {
+    return { code: 'vpn-block', message: 'Destination rejected the current VPN or proxy address' };
+  }
+  if ((res.status === 401 || res.status === 403) && /log[ -]?in|sign[ -]?in|authentication required/is.test(sample)) {
+    return { code: 'authentication', message: 'Destination requires an authenticated session' };
+  }
+  if (res.status === 429 || /rate limit|too many requests/i.test(sample) || /cloudflare/i.test(server) && res.status === 403) {
+    return { code: 'rate-limit', message: 'Destination rate-limited or blocked the crawler' };
+  }
+  return null;
+}
+
 async function resolve(inputUrl) {
   const trace = [];
   const errors = [];
+  const blockers = [];
   let current = rawUrl(inputUrl);
   if (!current) return { ok: false, error: 'Invalid URL' };
 
@@ -298,13 +382,18 @@ async function resolve(inputUrl) {
     const ct = r.res.headers.get('content-type') || '';
     trace.push(hopEntry('page', current, { status: r.res.status, ms: r.ms, note: ct }));
     if (!ct.startsWith('text/html') && !ct.startsWith('application/xhtml')) {
-      if (MEDIA_RE.test(current)) {
+      if (isDownloadResponse(r.res, current)) {
         return { ok: true, input: inputUrl, trace, media: [{ url: current, contentType: ct, size: fmtSize(+r.res.headers.get('content-length') || 0) }], errors };
       }
       errors.push(`Page is not HTML (${ct}) and not a direct media file.`);
       break;
     }
     html = r.body;
+    const blocker = detectAccessBlock(r.res, html);
+    if (blocker) {
+      blockers.push({ ...blocker, url: current });
+      trace.push(hopEntry('blocked', current, { status: r.res.status, note: blocker.message }));
+    }
     break;
   }
 
@@ -317,7 +406,7 @@ async function resolve(inputUrl) {
   const queue = [
     ...paramLinks.filter((c) => !isAdNoise(c.u)).map((c) => ({ u: c.u, kind: c.kind })),
     ...page.media.filter((md) => !isAdNoise(md.u)).map((md) => ({ u: md.u })),
-    ...page.candidates,
+    ...page.candidates.filter((c) => !isAdNoise(c.u)),
   ];
   const visited = new Set([current]);
   const t0 = Date.now();
@@ -325,6 +414,7 @@ async function resolve(inputUrl) {
   let depth = 0;
 
   const allMedia = new Map();
+  const resolvedLinks = new Set(paramLinks.map((c) => c.u));
 
   while (budget-- > 0 && depth < 6 && Date.now() - t0 < BUDGET_MS) {
     const candidate = queue.shift();
@@ -356,21 +446,40 @@ async function resolve(inputUrl) {
     if (r.res.status >= 300 && r.res.status < 400 && loc) {
       const next = normUrl(loc, candidate.u);
       trace.push(hopEntry('redirect', candidate.u, { status: r.res.status, ms: r.ms, note: next ? `→ ${new URL(next).hostname}` : '' }));
-      if (next) queue.unshift({ u: next, kind: 'redirect' });
+      if (next) {
+        resolvedLinks.add(next);
+        queue.unshift({ u: next, kind: 'redirect' });
+      }
       continue;
     }
     const ct = r.res.headers.get('content-type') || '';
     trace.push(hopEntry('step', candidate.u, { status: r.res.status, ms: r.ms, note: ct.split(';')[0] }));
+    const blocker = detectAccessBlock(r.res, r.body || '');
+    if (blocker) {
+      blockers.push({ ...blocker, url: candidate.u });
+      trace.push(hopEntry('blocked', candidate.u, { status: r.res.status, note: blocker.message }));
+      continue;
+    }
+    if (isDownloadResponse(r.res, candidate.u)) {
+      allMedia.set(candidate.u, {
+        url: candidate.u,
+        contentType: ct.split(';')[0],
+        size: fmtSize(+r.res.headers.get('content-length') || 0),
+      });
+      continue;
+    }
     if (/^param-/.test(candidate.kind) && !primary && ct.startsWith('text/html')) primary = candidate.u;
-    if (ct.startsWith('text/html')) {
+    if (/^(?:text\/html|application\/xhtml|application\/json|text\/plain|application\/xml|text\/xml)/i.test(ct)) {
       const sub = extractLinks(r.body, candidate.u);
       const subParams = decodeParamCandidates(candidate.u, r.body);
-      queue.unshift(...subParams.map((c) => ({ u: c.u, kind: c.kind })));
+      queue.unshift(...subParams.filter((c) => !isAdNoise(c.u)).map((c) => ({ u: c.u, kind: c.kind })));
       const mediaFirst = sub.media
         .filter((md) => !allMedia.has(md.u) && !isAdNoise(md.u))
         .map((md) => ({ u: md.u }));
       queue.unshift(...mediaFirst);
-      for (const c of sub.candidates) if (isSameHost(c.u, candidate.u) || queue.length < 8) queue.push(c);
+      for (const c of sub.candidates) {
+        if (!isAdNoise(c.u) && (isSameHost(c.u, candidate.u) || queue.length < 8)) queue.push(c);
+      }
       depth++;
     }
   }
@@ -399,7 +508,10 @@ async function resolve(inputUrl) {
     trace,
     primary: primary || (merged.length || chainEnd === origin ? null : chainEnd),
     media: merged,
-    links: page.candidates.map((c) => c.u).filter((u) => !isSameHost(u, inputUrl)).slice(0, 25),
+    links: [...resolvedLinks, ...page.candidates.map((c) => c.u)]
+      .filter((u) => !isSameHost(u, inputUrl) && !isAdNoise(u))
+      .slice(0, 25),
+    blockers,
     errors,
   };
 }

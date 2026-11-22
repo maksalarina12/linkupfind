@@ -1,5 +1,10 @@
 # Visual changelog
 
+## v2.2 (2026-11) — identity mark
+- Added a custom route-to-target logo derived from the trace rail and HUD bracket language
+- Installed the mark in the topbar and as the SVG favicon
+- Added an access-blocker readout for CAPTCHA, browser challenge, geo, VPN/proxy, login, and rate-limit detection
+
 ## v2.1 (2026-10) — interactive layer
 - Trace rows now interactive: click expands hop detail (full URL, status, latency, content type)
 - Hovering a hop lights the whole chain above it (segment highlight)

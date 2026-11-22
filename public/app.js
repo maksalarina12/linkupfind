@@ -62,6 +62,7 @@ function render(data, inputUrl) {
     <div class="sect-head"><span>results · verified files <span class="tag">${(data.media || []).length}</span></span><span>head-checked</span></div>
     ${buildMedia(data.media || []) || '<p class="lede">No media files found in this chain. Check the intermediate links below.</p>'}
     ${buildLinks(data.links || [])}
+    ${buildBlockers(data.blockers || [])}
     ${buildErrors(data.errors || [])}
   `;
 
@@ -205,6 +206,18 @@ function buildLinks(links) {
 function buildErrors(errors) {
   if (!errors.length) return '';
   return `<ul class="errors">${errors.map((e) => `<li>✕ ${esc(e)}</li>`).join('')}</ul>`;
+}
+
+function buildBlockers(blockers) {
+  if (!blockers.length) return '';
+  return `
+    <div class="sect-head blocker-head"><span>access blockers · manual action</span><span>${blockers.length}</span></div>
+    <ul class="blockers">
+      ${blockers.map((b) => `<li>
+        <span class="blocker-code">${esc(b.code)}</span>
+        <span><strong>${esc(b.message)}</strong><a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer">${esc(b.url)}</a></span>
+      </li>`).join('')}
+    </ul>`;
 }
 
 /* ---------- interactions ---------- */

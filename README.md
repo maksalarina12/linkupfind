@@ -39,8 +39,10 @@ paste url
 [2] catch <meta http-equiv="refresh"> chains
 [3] catch JS redirects (window.location, location.replace, window.open)
 [4] follow intermediate pages: iframes, explicit ?url= style params
-[5] HEAD-verify media at the end of the chain (content-type + size)
-[6] report: full trace, verified files, final destination
+[5] unpack nested URL/base64/safelink values and JSON/JavaScript link data
+[6] recognize downloads by response headers, even without a file extension
+[7] HEAD-verify media at the end of the chain (content-type + size)
+[8] report: full trace, verified files, final destination
 ```
 
 The result is a numbered resolution path you can inspect hop by hop. Click
@@ -112,6 +114,7 @@ Every animation honors `prefers-reduced-motion`. Full contract in
 
 - Hard budget of 14 fetches / 120 s per resolution (protects against loops)
 - JS-heavy SPA pages that require a browser engine cannot be scraped
+- CAPTCHA, login walls, and anti-bot challenges require human/browser access
 - Paste history lives in browser `localStorage` only, never on a server
 
 ## License
