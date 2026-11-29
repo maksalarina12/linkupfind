@@ -3,6 +3,9 @@
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+// Datacenter IP (Vercel) sering diarahkan Google ke /sorry. Googlebot UA lolos
+// lebih sering untuk halaman Blogger publik, jadi dipakai hanya sebagai retry.
+const GOOGLEBOT_UA = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
 const REFERRER = 'https://www.google.com/';
 
 const MEDIA_RE =
@@ -167,14 +170,14 @@ function isAdNoise(u) {
 // domain portal/iklan yang jelas bukan target konten: skip crawl sub-step
 const NOISE_HOST_RE = /(^|\.)(google|gstatic|googleapis|blogger|facebook|instagr|pinterest|pinimg|bing|microsoft|live|yahoo|doubleclick|adsystem|twitter|x|tiktok)\.(com|net|org|co|io)$/i;
 
-async function fetchPage(url, { head = false, timeout = MAX_MINUTES } = {}) {
+async function fetchPage(url, { head = false, timeout = MAX_MINUTES, ua = UA } = {}) {
   const started = Date.now();
   try {
     const res = await fetch(url, {
       method: head ? 'HEAD' : 'GET',
       redirect: 'manual',
       headers: {
-        'User-Agent': UA,
+        'User-Agent': ua,
         Referer: REFERRER,
         Accept: head ? '*/*' : 'text/html,application/xhtml+xml,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
@@ -190,6 +193,40 @@ async function fetchPage(url, { head = false, timeout = MAX_MINUTES } = {}) {
   } catch (e) {
     return { res: null, body: null, started, ms: Date.now() - started, error: e.message || String(e) };
   }
+}
+
+function isGoogleChallenge(r) {
+  if (!r || !r.res) return false;
+  const loc = r.res.headers.get('location') || '';
+  if (/google\.[^/]+\/sorry/i.test(loc)) return true;
+  if (r.res.status === 429) return true;
+  return !!r.body && /unusual traffic|not a robot|our systems have detected/i.test(r.body.slice(0, 6000));
+}
+
+function withMobile(url) {
+  try {
+    const u = new URL(url);
+    if (!u.searchParams.has('m')) u.searchParams.set('m', '1');
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+// Retry hanya saat Google memblokir IP (umum di Vercel). Tidak dipakai untuk
+// halaman biasa agar tidak menambah request tanpa alasan.
+async function fetchResilient(url, opts = {}) {
+  const first = await fetchPage(url, opts);
+  if (!isGoogleChallenge(first)) return first;
+  for (const attempt of [
+    { u: url, ua: GOOGLEBOT_UA },
+    { u: withMobile(url), ua: GOOGLEBOT_UA },
+    { u: withMobile(url), ua: UA },
+  ]) {
+    const r = await fetchPage(attempt.u, { ...opts, ua: attempt.ua });
+    if (r.res && !isGoogleChallenge(r)) return r;
+  }
+  return first;
 }
 
 function decodeMaybe(v) {
@@ -334,6 +371,9 @@ function detectAccessBlock(res, body = '') {
   if (/g-recaptcha|grecaptcha\.|h-captcha|hcaptcha\.|recaptcha\/api|data-sitekey=["'][^"']+["']/is.test(sample)) {
     return { code: 'captcha', message: 'CAPTCHA requires manual verification' };
   }
+  if (/google\.[^/]+\/sorry|unusual traffic|our systems have detected/i.test(sample)) {
+    return { code: 'google-challenge', message: 'Google memblokir IP server ini. Jalankan lokal atau ganti jaringan/VPN.' };
+  }
   if (/not available in your (?:country|region)|content is not available in your location|geo(?:graphically)?[- ]blocked/is.test(sample)) {
     return { code: 'geo-block', message: 'Destination is restricted by country or region' };
   }
@@ -364,7 +404,7 @@ async function resolve(inputUrl) {
   let budget = MAX_FETCH_BUDGET;
 
   while (budget-- > 0 && hops < 10) {
-    const r = await fetchPage(current);
+    const r = await fetchResilient(current);
     if (r.error) {
       trace.push(hopEntry('fetch', current, { error: r.error }));
       errors.push(`Failed fetching ${current}: ${r.error}`);
@@ -437,7 +477,7 @@ async function resolve(inputUrl) {
       continue;
     }
 
-    const r = await fetchPage(candidate.u);
+    const r = await fetchResilient(candidate.u);
     if (r.error) {
       trace.push(hopEntry('step', candidate.u, { error: r.error }));
       continue;
